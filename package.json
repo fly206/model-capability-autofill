@@ -1,6 +1,6 @@
 {
   "name": "@fly206/model-capability-autofill",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Auto-fill image input and exact reasoning effort levels for DSH pi-ai models from endpoint /models metadata via configEditor.",
   "exports": {

@@ -151,3 +151,161 @@ test('engine preview + apply merge respects concurrent user edits between fetch 
   assert.equal(headers['x-api-key'], 'sk-ant')
   assert.equal(headers['anthropic-version'], '2023-06-01')
 })
+
+test('OpenCode Go listing: MIME image modalities and nested capabilities.reasoning.effort are recognized', () => {
+  const listing = parseListing({
+    object: 'list',
+    data: [
+      {
+        id: 'deepseek-v4.1-flash',
+        modalities: { input: ['text', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'], output: ['text'] },
+        capabilities: { reasoning: { supported: true, effort: ['low', 'high', 'max'] } },
+      },
+      {
+        id: 'claude-haiku-5-5',
+        modalities: { input: ['text', 'image/png', 'application/pdf'], output: ['text'] },
+        capabilities: { reasoning: { supported: true, toggle: true, effort: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+      },
+      {
+        id: 'iceman-contributor-free',
+        modalities: { input: ['text'], output: ['text'] },
+        capabilities: { reasoning: { supported: true } },
+      },
+    ],
+  })
+  const ds = endpointCapabilities(listing.byId.get('deepseek-v4.1-flash'), listing.byId)
+  assert.deepEqual(ds.input, ['text', 'image'])
+  assert.deepEqual(ds.reasoning, { low: 'low', high: 'high', max: 'max' })
+
+  const claude = endpointCapabilities(listing.byId.get('claude-haiku-5-5'), listing.byId)
+  assert.deepEqual(claude.input, ['text', 'image'])
+  assert.deepEqual(claude.reasoning, { low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max', off: null })
+
+  const ice = endpointCapabilities(listing.byId.get('iceman-contributor-free'), listing.byId)
+  assert.equal(ice.reasoning, undefined, 'must not invent levels when only reasoning.supported is declared')
+})
+
+test('Baidu Qianfan listing: object-shaped input_modalities entries are recognized', () => {
+  const listing = parseListing({
+    data: [
+      {
+        id: 'glm-5.4-intl',
+        input_modalities: [{ type: 'text' }, { type: 'image' }, { type: 'video' }],
+        supported_features: ['tools', 'structured_outputs', 'reasoning'],
+      },
+      {
+        id: 'ernie-5.5-flash-preview',
+        input_modalities: [{ type: 'text' }],
+      },
+    ],
+  })
+  const img = endpointCapabilities(listing.byId.get('glm-5.4-intl'), listing.byId)
+  assert.deepEqual(img.input, ['text', 'image'], 'object-shaped image modality must be recognized')
+  assert.equal(img.reasoning, undefined, 'reasoning feature without levels must not invent efforts')
+  const textOnly = endpointCapabilities(listing.byId.get('ernie-5.5-flash-preview'), listing.byId)
+  assert.deepEqual(textOnly.input, ['text'])
+})
+
+test('conflicting input evidence is rejected instead of picked by field order', () => {
+  const listing = parseListing({
+    data: [
+      {
+        id: 'conflict-flag',
+        modalities: { input: ['text', 'image'] },
+        supports_vision: false,
+      },
+      {
+        id: 'conflict-lists',
+        modalities: { input: ['text', 'image'] },
+        input_modalities: ['text'],
+      },
+      {
+        id: 'consistent',
+        modalities: { input: ['text', 'image'] },
+        supports_images: true,
+      },
+    ],
+  })
+  assert.equal(endpointCapabilities(listing.byId.get('conflict-flag'), listing.byId).input, undefined)
+  assert.equal(endpointCapabilities(listing.byId.get('conflict-lists'), listing.byId).input, undefined)
+  assert.deepEqual(endpointCapabilities(listing.byId.get('consistent'), listing.byId).input, ['text', 'image'])
+})
+
+test('image-only input is never written; text-only input requires explicit opt-in', () => {
+  const listing = parseListing({
+    data: [
+      { id: 'image-only', input_modalities: ['image'] },
+      { id: 'text-only', input_modalities: ['text'] },
+    ],
+  })
+  const imageOnly = endpointCapabilities(listing.byId.get('image-only'), listing.byId)
+  assert.deepEqual(imageOnly.input, ['image'])
+  assert.equal(planModelFields({ id: 'image-only' }, imageOnly, undefined, {}).input, undefined)
+  assert.equal(
+    planModelFields({ id: 'image-only' }, imageOnly, undefined, { fillTextOnlyInput: true }).input,
+    undefined,
+    'fillTextOnlyInput must not turn image-only into a written input',
+  )
+  const textOnly = endpointCapabilities(listing.byId.get('text-only'), listing.byId)
+  assert.equal(planModelFields({ id: 'text-only' }, textOnly, undefined, {}).input, undefined)
+  assert.deepEqual(
+    planModelFields({ id: 'text-only' }, textOnly, undefined, { fillTextOnlyInput: true }).input,
+    ['text'],
+  )
+})
+
+test('conflicting reasoning declarations are rejected and default-only values are ignored', () => {
+  const listing = parseListing({
+    data: [
+      {
+        id: 'conflict-levels',
+        reasoning_supported_efforts: ['low', 'high'],
+        supported_reasoning_levels: [{ effort: 'low' }, { effort: 'medium' }, { effort: 'high' }],
+      },
+      {
+        id: 'default-only',
+        reasoning: true,
+        supports_reasoning: true,
+        reasoning_effort: 'medium',
+        reasoning_default_effort: 'medium',
+        supported_features: ['reasoning'],
+      },
+      {
+        id: 'off-blocked',
+        reasoning_options: [
+          { type: 'effort', values: ['low', 'high'] },
+          { type: 'toggle' },
+        ],
+        can_disable_thinking: false,
+      },
+      {
+        id: 'disabled-with-levels',
+        reasoning: false,
+        reasoning_options: [{ type: 'effort', values: ['low'] }],
+      },
+      {
+        id: 'nested-disabled-with-levels',
+        capabilities: {
+          reasoning: { supported: false, effort: ['low', 'high'] },
+        },
+      },
+    ],
+  })
+  assert.equal(endpointCapabilities(listing.byId.get('conflict-levels'), listing.byId).reasoning, undefined)
+  assert.equal(endpointCapabilities(listing.byId.get('default-only'), listing.byId).reasoning, undefined)
+  assert.deepEqual(
+    endpointCapabilities(listing.byId.get('off-blocked'), listing.byId).reasoning,
+    { low: 'low', high: 'high' },
+    'explicit can_disable_thinking: false suppresses off but keeps disclosed levels',
+  )
+  assert.equal(endpointCapabilities(listing.byId.get('disabled-with-levels'), listing.byId).reasoning, undefined)
+  assert.equal(endpointCapabilities(listing.byId.get('nested-disabled-with-levels'), listing.byId).reasoning, undefined)
+})
+
+test('Ollama tags URL is only derived from /v1 OpenAI-compatible base URLs', async () => {
+  const { ollamaTagsUrl } = await import('../lib/engine.js')
+  assert.equal(ollamaTagsUrl('http://127.0.0.1:11434/v1'), 'http://127.0.0.1:11434/api/tags')
+  assert.equal(ollamaTagsUrl('http://192.168.31.244:11434/v1/'), 'http://192.168.31.244:11434/api/tags')
+  assert.equal(ollamaTagsUrl('https://open.bigmodel.cn/api/paas/v4'), '')
+  assert.equal(ollamaTagsUrl('https://example.com/v1beta'), '')
+})

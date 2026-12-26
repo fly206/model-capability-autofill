@@ -42,6 +42,17 @@ export function apply(ctx, rawConfig = {}) {
   const engine = createEngine({ resolveApiKey, log })
   let lastRun = null
   let queue = Promise.resolve()
+  let writingConfig = false
+
+  // HMR 的 AsyncLocalStorage 上下文会被插件定时器/事件回调继承，导致 configEditor.edit
+  // 内部的 hmr.runExclusive 报 "HMR transactions cannot be nested"。用其 executing.exit
+  // 把写配置动作放到事务外执行（与 dsh-hmr 自身 watchConfig 的做法一致）。
+  function runOutsideHmr(operation) {
+    const hmr = ctx.get('hmr')
+    const executing = hmr?.executing
+    if (executing && typeof executing.exit === 'function') return executing.exit(operation)
+    return operation()
+  }
 
   function findPiAiEntry(editor) {
     const entries = typeof editor.entries === 'function' ? editor.entries() : []
@@ -67,7 +78,7 @@ export function apply(ctx, rawConfig = {}) {
       }
       const entry = findPiAiEntry(editor)
       if (!entry) return { ok: false, error: 'llm-pi-ai loader entry not found in this profile' }
-      if (mode === 'apply' && entry.fiber === undefined) return { ok: false, error: 'llm-pi-ai entry is not active' }
+      if ((mode === 'apply' || mode === 'auto') && entry.fiber === undefined) return { ok: false, error: 'llm-pi-ai entry is not active' }
 
       const currentProviders = providersOfConfig(entry.options.config)
       const useMd = useModelsDev !== undefined ? Boolean(useModelsDev) : config.modelsDevFallback
@@ -102,10 +113,10 @@ export function apply(ctx, rawConfig = {}) {
         return result
       }
 
-      if (mode === 'apply') {
+      if (mode === 'apply' || mode === 'auto') {
         const precheck = mergeCapabilityPatches(currentProviders, plans, mergeOpts)
         if (precheck.changes.length === 0) {
-          const result = { ok: true, mode: 'apply', changedCount: 0, changes: [], summary, hotReloaded: false }
+          const result = { ok: true, mode, changedCount: 0, changes: [], summary, hotReloaded: false }
           lastRun = { at: new Date().toISOString(), mode, summary, changedCount: 0 }
           if (summary.some(s => s.proposedCount > 0 || s.error)) {
             log.info(`[model-capability-autofill] apply pass: 0 changes (${summary.length} providers checked)`)
@@ -114,17 +125,22 @@ export function apply(ctx, rawConfig = {}) {
         }
 
         let appliedChanges = []
-        await editor.edit(entry, (current) => {
-          const currentProvidersNow = providersOfConfig(current)
-          const { next, changes } = mergeCapabilityPatches(currentProvidersNow, plans, mergeOpts)
-          appliedChanges = changes
-          if (changes.length === 0) return current
-          return { ...current, providers: next }
-        })
+        writingConfig = true
+        try {
+          await runOutsideHmr(() => editor.edit(entry, (current) => {
+            const currentProvidersNow = providersOfConfig(current)
+            const { next, changes } = mergeCapabilityPatches(currentProvidersNow, plans, mergeOpts)
+            appliedChanges = changes
+            if (changes.length === 0) return current
+            return { ...current, providers: next }
+          }))
+        } finally {
+          writingConfig = false
+        }
 
         const result = {
           ok: true,
-          mode: 'apply',
+          mode,
           changedCount: appliedChanges.length,
           providersChanged: [...new Set(appliedChanges.map(c => c.provider))],
           sampleChanges: appliedChanges.slice(0, 12),
@@ -216,24 +232,64 @@ export function apply(ctx, rawConfig = {}) {
     ctx.effect(() => {
       let stopped = false
       let debounceTimer
+      let providerFingerprints = null
       const timers = new Set()
       const controller = new AbortController()
 
-      const schedule = (delayMs) => {
+      const snapshotProviders = () => {
+        const editor = ctx.get('configEditor')
+        if (!editor) return undefined
+        const entry = findPiAiEntry(editor)
+        if (!entry) return undefined
+        return providersOfConfig(entry.options?.config)
+      }
+
+      const refreshFingerprints = () => {
+        const providers = snapshotProviders()
+        if (!providers) return
+        providerFingerprints = new Map(Object.entries(providers).map(([id, provider]) => [id, JSON.stringify(provider ?? null)]))
+      }
+
+      /** 对比上次快照，找出被改动（新增/删除/修改）的 provider id。 */
+      const changedProviderIds = () => {
+        const providers = snapshotProviders()
+        if (!providers) return []
+        const changed = []
+        const seen = new Set()
+        for (const [id, provider] of Object.entries(providers)) {
+          seen.add(id)
+          if (providerFingerprints && providerFingerprints.get(id) !== JSON.stringify(provider ?? null)) changed.push(id)
+        }
+        if (providerFingerprints) for (const id of providerFingerprints.keys()) if (!seen.has(id)) changed.push(id)
+        return changed
+      }
+
+      const schedule = (delayMs, providerIds) => {
         if (stopped) return
         clearTimeout(debounceTimer)
         debounceTimer = setTimeout(() => {
           if (stopped) return
-          void runScan({ mode: 'auto', overwrite: false, signal: controller.signal }).catch(error => {
-            log.warn(`[model-capability-autofill] background scan failed: ${error?.message ?? error}`)
+          runOutsideHmr(() => {
+            if (stopped) return
+            void runScan({ mode: 'auto', overwrite: false, providerIds, signal: controller.signal }).then((result) => {
+              refreshFingerprints()
+              return result
+            }).catch(error => {
+              log.warn(`[model-capability-autofill] background scan failed: ${error?.message ?? error}`)
+            })
           })
         }, delayMs)
         if (typeof debounceTimer.unref === 'function') debounceTimer.unref()
       }
 
+      refreshFingerprints()
+
       const offVolatile = ctx.on('loader/volatile-update', () => {
-        schedule(config.debounceMs)
-      })
+        if (writingConfig) return
+        const changed = changedProviderIds()
+        if (providerFingerprints && changed.length === 0) return
+        schedule(config.debounceMs, changed.length ? changed : undefined)
+      }, { global: true })
 
       const t1 = setTimeout(() => {
         if (!stopped) schedule(0)
