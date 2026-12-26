@@ -41,7 +41,7 @@ DSH 自带的「获取可用模型」只读取 `/models` 的 `id`、名称、上
 # 从 GitHub 安装（推荐固定 tag 或 commit）
 dsh plugin --profile web add github:fly206/model-capability-autofill
 
-# 或从 npm 安装（发布到 npm 后）
+# 或从 npm 安装
 dsh plugin --profile web add @fly206/model-capability-autofill
 ```
 
