@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model capability autofill",
+    "description": "Fill missing image input and exact reasoning effort levels for custom pi-ai providers from each endpoint's own /models metadata.",
+    "detail": "docs/DETAIL.md"
+  }
+}

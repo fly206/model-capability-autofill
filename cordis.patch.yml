@@ -1,0 +1,20 @@
+- insert:
+    - id: model-capability-autofill
+      name: '@fly206/model-capability-autofill'
+      config:
+        # Automatically fill missing `input` and `reasoningEfforts` from each endpoint's own /models reply.
+        # Existing explicit model fields (including reasoningEfforts: false) are never overwritten in auto mode.
+        autoEnrich: true
+        initialDelayMs: 8000
+        scanIntervalMs: 180000
+        debounceMs: 4000
+        retryCooldownMs: 600000
+        requestTimeoutMs: 10000
+        catalogCacheMs: 60000
+        # Keep false unless you want public models.dev guesses for endpoints that disclose no capabilities.
+        modelsDevFallback: false
+        modelsDevTimeoutMs: 45000
+        fillTextOnlyInput: false
+        # When true, also write text-only input: [text] onto models that explicitly report no image support.
+        includeProviders: []
+        excludeProviders: []

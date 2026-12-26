@@ -1,0 +1,49 @@
+{
+  "name": "@fly206/model-capability-autofill",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Auto-fill image input and exact reasoning effort levels for DSH pi-ai models from endpoint /models metadata via configEditor.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/DETAIL.md",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-alpha.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "license": "MIT",
+  "author": "fly206",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fly206/model-capability-autofill.git"
+  },
+  "homepage": "https://github.com/fly206/model-capability-autofill#readme",
+  "main": "./index.js",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "pi-ai",
+    "model-capabilities",
+    "reasoning-efforts",
+    "vision"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  }
+}

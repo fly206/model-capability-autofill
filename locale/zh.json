@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "模型能力自动补全",
+    "description": "从自定义 pi-ai 提供商自己的 /models 元数据自动补齐缺失的图片输入与精确推理等级，不覆盖已有手工配置。",
+    "detail": "docs/DETAIL.md"
+  }
+}
